@@ -1,35 +1,19 @@
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, render_template
 from pathlib import Path
 from datetime import datetime, timezone
 import sqlite3
 import json
 import paho.mqtt.client as mqtt
 
-
-# =====================================
-# 1. Flask Application
-# =====================================
-
 app = Flask(__name__)
-
-
-# =====================================
-# 2. Project Configuration
-# =====================================
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = BASE_DIR / "database" / "smarthome.db"
 
-BROKER = "localhost"
-PORT = 1883
-
+MQTT_BROKER = "localhost"
+MQTT_PORT = 1883
 MQTT_CONNECTED = False
-
-
-# =====================================
-# 3. MQTT Client
-# =====================================
 
 client = mqtt.Client(
     mqtt.CallbackAPIVersion.VERSION2,
@@ -37,21 +21,40 @@ client = mqtt.Client(
 )
 
 
+def get_database_connection():
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def current_timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def log_event(event_type, message, device_id=None, severity="INFO"):
+    with get_database_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO events
+            (event_type, message, device_id, severity, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (event_type, message, device_id, severity, current_timestamp())
+        )
+
+
 def on_connect(client, userdata, flags, reason_code, properties):
     global MQTT_CONNECTED
+    MQTT_CONNECTED = (reason_code == 0)
 
-    if reason_code == 0:
-        MQTT_CONNECTED = True
+    if MQTT_CONNECTED:
         print("Flask connected to MQTT Broker!")
-
     else:
-        MQTT_CONNECTED = False
         print("MQTT connection failed:", reason_code)
 
 
 def on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
     global MQTT_CONNECTED
-
     MQTT_CONNECTED = False
     print("Flask disconnected from MQTT Broker.")
 
@@ -60,41 +63,84 @@ client.on_connect = on_connect
 client.on_disconnect = on_disconnect
 
 
-# =====================================
-# 4. Database Connection
-# =====================================
-
-def get_database_connection():
-    return sqlite3.connect(DB_PATH)
-
-
-# =====================================
-# 5. Home Page
-# =====================================
-
 @app.route("/")
 def home():
-    return """
-    <h1>Smart Home IoT Dashboard</h1>
-    <p>Flask Backend is running!</p>
-    <p>MQTT communication enabled.</p>
-    """
+    return render_template("index.html")
 
-
-# =====================================
-# 6. System Status API
-# =====================================
 
 @app.route("/api/status")
 def status():
+    database_status = "connected"
+
     try:
         with get_database_connection() as connection:
             connection.execute("SELECT 1")
+    except sqlite3.Error:
+        database_status = "disconnected"
+
+    return jsonify({
+        "status": "success",
+        "mqtt": "connected" if MQTT_CONNECTED else "disconnected",
+        "database": database_status
+    })
+
+
+@app.route("/api/devices")
+def get_devices():
+    device_ids = [
+        "temperature_01",
+        "motion_01",
+        "door_01",
+        "lamp_01",
+        "heater_01"
+    ]
+
+    devices = {}
+
+    try:
+        with get_database_connection() as connection:
+            for device_id in device_ids:
+
+                if device_id in ["lamp_01", "heater_01"]:
+                    topic = f"smarthome/devices/{device_id}/state"
+
+                    row = connection.execute(
+                        """
+                        SELECT payload
+                        FROM device_messages
+                        WHERE device_id = ? AND topic = ?
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (device_id, topic)
+                    ).fetchone()
+
+                else:
+                    topic = f"smarthome/devices/{device_id}/telemetry"
+
+                    row = connection.execute(
+                        """
+                        SELECT payload
+                        FROM device_messages
+                        WHERE device_id = ?
+                        AND topic IN (?, 'smarthome/platform/telemetry')
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (device_id, topic)
+                    ).fetchone()
+
+                if row:
+                    try:
+                        devices[device_id] = json.loads(row["payload"])
+                    except (json.JSONDecodeError, TypeError):
+                        devices[device_id] = None
+                else:
+                    devices[device_id] = None
 
         return jsonify({
             "status": "success",
-            "database": "connected",
-            "mqtt": "connected" if MQTT_CONNECTED else "disconnected"
+            "devices": devices
         })
 
     except sqlite3.Error as error:
@@ -104,34 +150,28 @@ def status():
         }), 500
 
 
-# =====================================
-# 7. Send Command to an Actuator
-# =====================================
-
 @app.route("/api/devices/<device_id>/command", methods=["POST"])
 def send_command(device_id):
-
-    # Only allow known actuators
     allowed_devices = ["lamp_01", "heater_01"]
 
     if device_id not in allowed_devices:
         return jsonify({
             "status": "error",
-            "message": "Unknown actuator"
+            "message": "Unknown or unauthorized device"
         }), 404
 
-    if not MQTT_CONNECTED:
+    if not request.is_json:
         return jsonify({
             "status": "error",
-            "message": "MQTT broker is not connected"
-        }), 503
+            "message": "JSON request required"
+        }), 400
 
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
         return jsonify({
             "status": "error",
-            "message": "Invalid JSON body"
+            "message": "Invalid JSON data"
         }), 400
 
     command = data.get("command")
@@ -142,10 +182,17 @@ def send_command(device_id):
             "message": "Command must be ON or OFF"
         }), 400
 
-    # Create command message
-    message = {
+    if not MQTT_CONNECTED:
+        return jsonify({
+            "status": "error",
+            "message": "MQTT broker is not connected"
+        }), 503
+
+    timestamp = current_timestamp()
+
+    payload = {
         "device_id": device_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": timestamp,
         "command": command
     }
 
@@ -154,7 +201,7 @@ def send_command(device_id):
     try:
         result = client.publish(
             topic,
-            json.dumps(message),
+            json.dumps(payload),
             qos=1
         )
 
@@ -164,13 +211,27 @@ def send_command(device_id):
                 "message": "Failed to publish command"
             }), 500
 
+        with get_database_connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO commands
+                (device_id, command, source, timestamp, status)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (device_id, command, "MANUAL", timestamp, "PUBLISHED")
+            )
+
+        log_event(
+            "MANUAL_COMMAND",
+            f"{command} command sent to {device_id}",
+            device_id
+        )
+
         return jsonify({
             "status": "success",
-            "message": "Command sent successfully",
-            "device_id": device_id,
-            "command": command,
-            "topic": topic
-        }), 200
+            "message": f"{command} command sent to {device_id}",
+            "command": command
+        })
 
     except Exception as error:
         return jsonify({
@@ -179,22 +240,119 @@ def send_command(device_id):
         }), 500
 
 
-# =====================================
-# 8. Start Application
-# =====================================
+@app.route("/api/mode", methods=["GET", "POST"])
+def home_mode():
 
-if __name__ == "__main__":
+    if request.method == "GET":
+        try:
+            with get_database_connection() as connection:
+                row = connection.execute(
+                    "SELECT value FROM settings WHERE key = ?",
+                    ("home_mode",)
+                ).fetchone()
+
+            mode = row["value"] if row else "PRESENCE"
+
+            return jsonify({
+                "status": "success",
+                "mode": mode
+            })
+
+        except sqlite3.Error as error:
+            return jsonify({
+                "status": "error",
+                "message": str(error)
+            }), 500
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "status": "error",
+            "message": "Invalid JSON data"
+        }), 400
+
+    mode = data.get("mode")
+
+    if mode not in ["PRESENCE", "ABSENCE"]:
+        return jsonify({
+            "status": "error",
+            "message": "Mode must be PRESENCE or ABSENCE"
+        }), 400
 
     try:
-        client.connect(BROKER, PORT, 60)
+        with get_database_connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO settings (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key)
+                DO UPDATE SET value = excluded.value
+                """,
+                ("home_mode", mode)
+            )
+
+        log_event(
+            "MODE_CHANGED",
+            f"Home mode changed to {mode}"
+        )
+
+        return jsonify({
+            "status": "success",
+            "mode": mode,
+            "message": f"Home mode changed to {mode}"
+        })
+
+    except sqlite3.Error as error:
+        return jsonify({
+            "status": "error",
+            "message": str(error)
+        }), 500
+
+
+@app.route("/api/events")
+def get_events():
+    try:
+        with get_database_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT event_type, message, device_id, severity, timestamp
+                FROM events
+                ORDER BY id DESC
+                LIMIT 20
+                """
+            ).fetchall()
+
+        events = [dict(row) for row in rows]
+
+        return jsonify({
+            "status": "success",
+            "events": events
+        })
+
+    except sqlite3.Error as error:
+        return jsonify({
+            "status": "error",
+            "message": str(error)
+        }), 500
+
+
+if __name__ == "__main__":
+    print("Starting Smart Home Flask Backend...")
+
+    try:
+        client.connect(MQTT_BROKER, MQTT_PORT, 60)
         client.loop_start()
 
     except Exception as error:
-        print("MQTT startup error:", error)
+        print("Could not connect to MQTT Broker:", error)
 
     try:
-        print("Starting Smart Home Flask Backend...")
-        app.run(host="0.0.0.0", port=5000, debug=False)
+        app.run(
+            host="0.0.0.0",
+            port=5000,
+            debug=False
+        )
 
     finally:
         client.loop_stop()
