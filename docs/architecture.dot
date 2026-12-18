@@ -1,0 +1,37 @@
+digraph SmartHome {
+    rankdir=TB;
+    graph [label="SMART HOME IoT - Architecture globale", labelloc=t, fontsize=20, fontname="Arial", bgcolor="white", nodesep=0.5, ranksep=0.7];
+    node [shape=box, style="rounded,filled", fontname="Arial", fontsize=10, margin=0.15];
+    edge [fontname="Arial", fontsize=9];
+
+    subgraph cluster_devices {
+        label="1. Couche objets IoT";
+        style=rounded;
+        color=lightblue;
+        temperature [label="Capteur température\n temperature.py", fillcolor="#DCEEFF"];
+        motion [label="Détecteur mouvement\n motion.py", fillcolor="#DCEEFF"];
+        door [label="Porte intelligente\n door.py", fillcolor="#DCEEFF"];
+        lamp [label="Lampe\n lamp.py", fillcolor="#FFF2CC"];
+        heater [label="Chauffage\n heater.py", fillcolor="#FFF2CC"];
+    }
+
+    mqtt [label="Broker MQTT\nMosquitto", fillcolor="#E8DAEF"];
+    gateway [label="2. Passerelle Edge\nGateway Python\nValidation JSON + routage", fillcolor="#D5F5E3"];
+    collector [label="3. Plateforme IoT\nCollector Python\nTraitement + automatisations", fillcolor="#D5F5E3"];
+    db [label="4. Stockage persistant\nSQLite\nMessages | États | Commandes | Événements", fillcolor="#FADBD8"];
+    dashboard [label="5. Application Web\nFlask Dashboard\nAuthentification + supervision", fillcolor="#FCF3CF"];
+
+    temperature -> mqtt [label="Télémétrie MQTT"];
+    motion -> mqtt [label="Télémétrie MQTT"];
+    door -> mqtt [label="Télémétrie MQTT"];
+    mqtt -> gateway [label="smarthome/devices/+/telemetry"];
+    gateway -> mqtt [label="smarthome/platform/telemetry"];
+    mqtt -> collector [label="Mesures et états"];
+    collector -> db [label="Enregistrement"];
+    db -> dashboard [label="Lecture des données"];
+    dashboard -> mqtt [label="Commandes HTTP → MQTT"];
+    mqtt -> lamp [label="Commande / état"];
+    mqtt -> heater [label="Commande / état"];
+    collector -> mqtt [label="Commandes automatiques"];
+    collector -> db [label="Alertes et événements"];
+}

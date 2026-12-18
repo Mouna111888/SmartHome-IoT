@@ -1,3 +1,4 @@
+import os
 
 import json
 import sqlite3
@@ -14,8 +15,8 @@ import paho.mqtt.client as mqtt
 BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = BASE_DIR / "database" / "smarthome.db"
 
-BROKER = "localhost"
-PORT = 1883
+BROKER = os.getenv("MQTT_BROKER", "localhost")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
 
 TOPICS = [
     ("smarthome/platform/telemetry", 1),
@@ -421,6 +422,11 @@ client.on_connect = on_connect
 client.on_message = on_message
 
 try:
+    if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+        client.username_pw_set(
+            os.getenv("MQTT_USERNAME"),
+            os.getenv("MQTT_PASSWORD")
+        )
 
     client.connect(BROKER, PORT, 60)
 

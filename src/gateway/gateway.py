@@ -1,3 +1,4 @@
+import os
 
 import json
 from datetime import datetime, timezone
@@ -6,8 +7,8 @@ import paho.mqtt.client as mqtt
 
 
 # MQTT Configuration
-BROKER = "localhost"
-PORT = 1883
+BROKER = os.getenv("MQTT_BROKER", "localhost")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
 
 # Topics
 INPUT_TOPIC = "smarthome/devices/+/telemetry"
@@ -83,6 +84,12 @@ client.on_message = on_message
 
 # Start Gateway
 try:
+    if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+        client.username_pw_set(
+            os.getenv("MQTT_USERNAME"),
+            os.getenv("MQTT_PASSWORD")
+        )
+
     client.connect(BROKER, PORT, 60)
 
     print("Smart Home Gateway started...")

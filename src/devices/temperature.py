@@ -1,3 +1,4 @@
+import os
 
 import json
 import time
@@ -9,8 +10,8 @@ from datetime import datetime, timezone
 DEVICE_ID = "temperature_01"
 
 # Configuration MQTT
-BROKER = "localhost"
-PORT = 1883
+BROKER = os.getenv("MQTT_BROKER", "localhost")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
 TOPIC = "smarthome/devices/temperature_01/telemetry"
 
 # Création du client MQTT
@@ -19,6 +20,12 @@ client = mqtt.Client(
 )
 
 # Connexion au broker
+if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+    client.username_pw_set(
+        os.getenv("MQTT_USERNAME"),
+        os.getenv("MQTT_PASSWORD")
+    )
+
 client.connect(BROKER, PORT, 60)
 client.loop_start()
 

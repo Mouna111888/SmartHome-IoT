@@ -1,3 +1,4 @@
+import os
 
 import json
 import paho.mqtt.client as mqtt
@@ -7,8 +8,8 @@ from datetime import datetime, timezone
 DEVICE_ID = "heater_01"
 
 # MQTT configuration
-BROKER = "localhost"
-PORT = 1883
+BROKER = os.getenv("MQTT_BROKER", "localhost")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
 
 COMMAND_TOPIC = "smarthome/devices/heater_01/command"
 STATE_TOPIC = "smarthome/devices/heater_01/state"
@@ -60,6 +61,12 @@ client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 client.on_message = on_message
 
 try:
+    if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+        client.username_pw_set(
+            os.getenv("MQTT_USERNAME"),
+            os.getenv("MQTT_PASSWORD")
+        )
+
     client.connect(BROKER, PORT, 60)
 
     client.subscribe(COMMAND_TOPIC, qos=1)

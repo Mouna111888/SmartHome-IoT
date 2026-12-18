@@ -994,16 +994,34 @@ async function updateSystemStatus() {
 }
 
 
-function changeMode() {
+async function changeMode() {
     const mode = document.getElementById("home-mode").value;
     const message = document.getElementById("mode-message");
 
-    if (mode === "PRESENCE") {
+    message.textContent = "Updating home mode...";
+
+    try {
+        const response = await fetch("/api/mode", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({mode: mode})
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || result.status !== "success") {
+            message.textContent = result.message || "Could not update home mode.";
+            return;
+        }
+
         message.textContent =
-            "Presence mode selected. Automation behavior will be connected next.";
-    } else {
-        message.textContent =
-            "Absence mode selected. Automation behavior will be connected next.";
+            mode === "PRESENCE"
+                ? "Presence mode is active. Home automation updated."
+                : "Absence mode is active. Security monitoring updated.";
+
+    } catch (error) {
+        console.error("Mode update error:", error);
+        message.textContent = "Connection error while updating home mode.";
     }
 }
 

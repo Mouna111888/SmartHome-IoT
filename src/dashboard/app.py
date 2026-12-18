@@ -1,5 +1,8 @@
 
-from flask import Flask, jsonify, request, render_template
+import os
+import hmac
+
+from flask import Flask, jsonify, request, render_template, Response
 from pathlib import Path
 from datetime import datetime, timezone
 import sqlite3
@@ -8,11 +11,50 @@ import paho.mqtt.client as mqtt
 
 app = Flask(__name__)
 
+
+# =====================================
+# 1. DASHBOARD AUTHENTICATION
+# =====================================
+
+@app.before_request
+def require_authentication():
+
+    username = os.getenv("DASHBOARD_USERNAME")
+    password = os.getenv("DASHBOARD_PASSWORD")
+
+    if not username or not password:
+        return Response(
+            "Dashboard credentials are not configured.",
+            status=503
+        )
+
+    auth = request.authorization
+
+    if (
+        auth
+        and hmac.compare_digest(auth.username or "", username)
+        and hmac.compare_digest(auth.password or "", password)
+    ):
+        return None
+
+    return Response(
+        "Authentication required.",
+        status=401,
+        headers={
+            "WWW-Authenticate": 'Basic realm="SmartHome Dashboard"'
+        }
+    )
+
+
+# =====================================
+# 2. CONFIGURATION
+# =====================================
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = BASE_DIR / "database" / "smarthome.db"
 
-MQTT_BROKER = "localhost"
-MQTT_PORT = 1883
+MQTT_BROKER = os.getenv("MQTT_BROKER", "localhost")
+MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_CONNECTED = False
 
 client = mqtt.Client(
@@ -20,6 +62,10 @@ client = mqtt.Client(
     client_id="smarthome_flask"
 )
 
+
+# =====================================
+# 3. DATABASE FUNCTIONS
+# =====================================
 
 def get_database_connection():
     connection = sqlite3.connect(DB_PATH)
@@ -43,6 +89,10 @@ def log_event(event_type, message, device_id=None, severity="INFO"):
         )
 
 
+# =====================================
+# 4. MQTT CALLBACKS
+# =====================================
+
 def on_connect(client, userdata, flags, reason_code, properties):
     global MQTT_CONNECTED
     MQTT_CONNECTED = (reason_code == 0)
@@ -63,10 +113,18 @@ client.on_connect = on_connect
 client.on_disconnect = on_disconnect
 
 
+# =====================================
+# 5. DASHBOARD HOME
+# =====================================
+
 @app.route("/")
 def home():
     return render_template("index.html")
 
+
+# =====================================
+# 6. SYSTEM STATUS
+# =====================================
 
 @app.route("/api/status")
 def status():
@@ -84,6 +142,10 @@ def status():
         "database": database_status
     })
 
+
+# =====================================
+# 7. GET DEVICES
+# =====================================
 
 @app.route("/api/devices")
 def get_devices():
@@ -149,6 +211,10 @@ def get_devices():
             "message": str(error)
         }), 500
 
+
+# =====================================
+# 8. CONTROL ACTUATORS
+# =====================================
 
 @app.route("/api/devices/<device_id>/command", methods=["POST"])
 def send_command(device_id):
@@ -240,6 +306,10 @@ def send_command(device_id):
         }), 500
 
 
+# =====================================
+# 9. PRESENCE / ABSENCE MODE
+# =====================================
+
 @app.route("/api/mode", methods=["GET", "POST"])
 def home_mode():
 
@@ -310,6 +380,10 @@ def home_mode():
         }), 500
 
 
+# =====================================
+# 10. EVENTS HISTORY
+# =====================================
+
 @app.route("/api/events")
 def get_events():
     try:
@@ -337,10 +411,20 @@ def get_events():
         }), 500
 
 
+# =====================================
+# 11. START FLASK APPLICATION
+# =====================================
+
 if __name__ == "__main__":
     print("Starting Smart Home Flask Backend...")
 
     try:
+        if os.getenv("MQTT_USERNAME") and os.getenv("MQTT_PASSWORD"):
+            client.username_pw_set(
+                os.getenv("MQTT_USERNAME"),
+                os.getenv("MQTT_PASSWORD")
+            )
+
         client.connect(MQTT_BROKER, MQTT_PORT, 60)
         client.loop_start()
 

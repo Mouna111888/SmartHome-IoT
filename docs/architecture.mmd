@@ -1,0 +1,45 @@
+flowchart TB
+    subgraph DEVICES["1. Couche Objets IoT - Python"]
+        TEMP["Capteur température"]
+        MOTION["Détecteur mouvement"]
+        DOOR["Porte virtuelle"]
+        LAMP["Lampe - Actionneur"]
+        HEATER["Chauffage - Actionneur"]
+    end
+
+    subgraph EDGE["2. Couche Passerelle - Edge"]
+        GW["Gateway Python<br/>Réception et relais MQTT"]
+    end
+
+    subgraph COMM["3. Communication"]
+        MQTT["Eclipse Mosquitto<br/>Broker MQTT"]
+    end
+
+    subgraph PLATFORM["4. Plateforme"]
+        COL["Collector Python<br/>Traitement et automatisations"]
+    end
+
+    subgraph STORAGE["5. Stockage"]
+        DB[("SQLite<br/>Volume persistant")]
+    end
+
+    subgraph APP["6. Application"]
+        DASH["Dashboard Flask<br/>HTML / CSS / JavaScript<br/>Authentification"]
+    end
+
+    TEMP -->|"JSON / MQTT"| MQTT
+    MOTION -->|"JSON / MQTT"| MQTT
+    DOOR -->|"JSON / MQTT"| MQTT
+    MQTT --> GW
+    GW --> COL
+    COL --> DB
+    COL -->|"Automatisations / commandes"| MQTT
+    MQTT -->|"Commandes"| LAMP
+    MQTT -->|"Commandes"| HEATER
+    LAMP -->|"État rapporté"| MQTT
+    HEATER -->|"État rapporté"| MQTT
+    MQTT --> GW
+    GW --> COL
+    DASH <-->|"HTTP / REST"| COL
+    DASH -->|"Commandes utilisateur"| COL
+    DASH <-->|"Mode PRESENCE / ABSENCE"| COL

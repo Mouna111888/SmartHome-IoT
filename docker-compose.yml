@@ -1,0 +1,126 @@
+services:
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: smarthome_mosquitto
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "1884:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config:ro
+      - mosquitto_data:/mosquitto/data
+    command: >
+      sh -c 'mosquitto_passwd -b /mosquitto/data/passwordfile "$$MQTT_USERNAME" "$$MQTT_PASSWORD"
+      && exec mosquitto -c /mosquitto/config/mosquitto.conf'
+
+  gateway:
+    build: .
+    container_name: smarthome_gateway
+    command: python src/gateway/gateway.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+  collector:
+    build: .
+    container_name: smarthome_collector
+    command: python src/platform/collector.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    volumes:
+      - smart_home_db:/app/database
+    depends_on:
+      - mosquitto
+
+  dashboard:
+    build: .
+    container_name: smarthome_dashboard
+    command: python src/dashboard/app.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    ports:
+      - "5001:5000"
+    volumes:
+      - smart_home_db:/app/database
+    depends_on:
+      - mosquitto
+      - collector
+
+  temperature:
+    build: .
+    command: python src/devices/temperature.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+  motion:
+    build: .
+    command: python src/devices/motion.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+  door:
+    build: .
+    command: python src/devices/door.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+  lamp:
+    build: .
+    command: python src/devices/lamp.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+  heater:
+    build: .
+    command: python src/devices/heater.py
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: 1883
+    depends_on:
+      - mosquitto
+
+volumes:
+  smart_home_db:
+  mosquitto_data:
