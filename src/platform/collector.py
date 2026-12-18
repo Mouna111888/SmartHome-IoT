@@ -16,8 +16,9 @@ DB_PATH = BASE_DIR / "database" / "smarthome.db"
 BROKER = "localhost"
 PORT = 1883
 
+# Gateway telemetry + actuator reported states
 TOPICS = [
-    ("smarthome/devices/+/telemetry", 1),
+    ("smarthome/platform/telemetry", 1),
     ("smarthome/devices/+/state", 1)
 ]
 
@@ -91,11 +92,8 @@ def on_message(client, userdata, msg):
         print("Database error:", error)
 
 
-# Initialize database
 initialize_database()
 
-
-# Create MQTT client
 client = mqtt.Client(
     mqtt.CallbackAPIVersion.VERSION2,
     client_id="smarthome_collector"
@@ -104,8 +102,6 @@ client = mqtt.Client(
 client.on_connect = on_connect
 client.on_message = on_message
 
-
-# Connect to MQTT Broker
 try:
     client.connect(BROKER, PORT, 60)
 
